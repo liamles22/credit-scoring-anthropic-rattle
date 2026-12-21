@@ -1,0 +1,6 @@
+.rattle-toolchain
+bazel-*
+/build/
+/output/
+/data/
+*.model.csv

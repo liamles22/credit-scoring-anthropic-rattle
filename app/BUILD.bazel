@@ -1,0 +1,5 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+rattle_binary(
+    name = "credit_scoring",
+    deps = ["//policy:credit_policy", "@rattle//library/std"],
+)

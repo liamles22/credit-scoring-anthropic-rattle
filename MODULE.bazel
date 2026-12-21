@@ -1,0 +1,7 @@
+module(name = "credit_scoring_anthropic_rattle", version = "0.1.0")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = ".rattle-toolchain/rattle",
+)
