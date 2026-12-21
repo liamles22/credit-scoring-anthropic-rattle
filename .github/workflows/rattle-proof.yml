@@ -1,0 +1,81 @@
+name: Anthropic Rattle proof check
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'policy/**'
+      - 'MODULE.bazel'
+      - '.bazelversion'
+      - '.github/workflows/rattle-proof.yml'
+      - 'scripts/build-rattle.sh'
+      - 'tests/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      RATTLE_REVISION: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+      RATTLE_ARCHIVE_SHA: 05c736b843a8db2713e532f3c047bb35ba4d3f7d05e24341dc5c36dc4b74af8d
+      RATTLE_COMPILER_SHA: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned Anthropic sources and hash-checked compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/rattle-src"
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 https://github.com/anthropics/rattle "$RATTLE_REVISION"
+          git -C "$src" checkout -q FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = "$RATTLE_REVISION"
+          archive="$RUNNER_TEMP/rattle.tar.zst"
+          curl -fsSL --retry 3 https://github.com/CS21B043/rattle-bench/releases/download/rattle-3237c1496/rattle-3237c1496-x86_64-linux.tar.zst -o "$archive"
+          echo "$RATTLE_ARCHIVE_SHA  $archive" | sha256sum -c
+          mkdir -p "$src/rattle/build"
+          tar --zstd -xOf "$archive" rattle-3237c1496-x86_64-linux/rattle > "$src/rattle/build/rattle"
+          echo "$RATTLE_COMPILER_SHA  $src/rattle/build/rattle" | sha256sum -c
+          chmod 755 "$src/rattle/build/rattle"
+          ln -s "$src" .rattle-toolchain
+          if ! command -v bazel >/dev/null; then
+            go install github.com/bazelbuild/bazelisk@v1.27.0
+            ln -s "$(go env GOPATH)/bin/bazelisk" "$(go env GOPATH)/bin/bazel"
+            echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          fi
+          free -h
+          df -h /mnt .
+          # Keep adequate disk space for sources/Bazel and add swap on the ephemeral runner.
+          free_gb=$(( $(df --output=avail -k /mnt | tail -1) / 1048576 ))
+          swap_gb=$(( free_gb - 14 ))
+          if [ "$swap_gb" -gt 16 ]; then swap_gb=16; fi
+          if [ "$swap_gb" -ge 2 ]; then
+            sudo fallocate -l "${swap_gb}G" /mnt/rattle-swap
+            sudo chmod 600 /mnt/rattle-swap
+            sudo mkswap /mnt/rattle-swap >/dev/null
+            sudo swapon /mnt/rattle-swap
+          fi
+          free -h
+      - name: Restore proof build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/rattle-proof-bazel
+          key: rattle-proof-${{ env.RATTLE_REVISION }}-${{ github.run_id }}
+          restore-keys: rattle-proof-${{ env.RATTLE_REVISION }}-
+      - name: Prove and build the policy and application
+        run: |
+          bazel --host_jvm_args=-Xmx2048m build --jobs=3 --disk_cache="$HOME/.cache/rattle-proof-bazel" //policy:credit_policy //app:credit_scoring
+      - name: Run verified program's smoke tests
+        run: |
+          python3 tests/smoke.py bazel-bin/app/credit_scoring
+          python3 tests/tree_format.py bazel-bin/app/credit_scoring
+      - name: Save reusable checked build results
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/rattle-proof-bazel
+          key: rattle-proof-${{ env.RATTLE_REVISION }}-${{ github.run_id }}
