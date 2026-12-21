@@ -9,8 +9,8 @@ pub struct Reports {
     fairness: String,
     benchmark: String,
     recalibration: String,
-    calibration_shift: Option<[f64; 3]>,
-    train_histograms: Option<[[usize; 10]; 3]>,
+    calibration_shift: Option<Vec<f64>>,
+    train_histograms: Option<Vec<[usize; 10]>>,
 }
 
 fn pd_bin(p: f64) -> usize { ((p * 10.0) as usize).min(9) }
@@ -56,6 +56,7 @@ fn psi(train: &[usize; 10], other: &[usize; 10]) -> f64 {
 }
 
 fn shift_pd(p: f64, offset: f64) -> f64 {
+    let p = p.clamp(1e-15, 1.0 - 1e-15);
     let logit = (p / (1.0 - p)).ln() + offset;
     1.0 / (1.0 + (-logit.clamp(-30.0, 30.0)).exp())
 }
@@ -100,11 +101,19 @@ impl Reports {
     }
 
     pub fn add(&mut self, name: &str, sample: &Dataset, model: &Model) -> Result<(), String> {
-        let y = sample.labels()?;
         let predictions = model.predictions(sample)?;
-        let mut histograms = [[0; 10]; 3];
-        let mut shifts = [0.0; 3];
-        for (m, model_name) in NAMES.iter().enumerate() {
+        self.add_predictions(name, sample, &NAMES, &predictions)
+    }
+
+    pub fn add_predictions<const N: usize>(&mut self, name: &str, sample: &Dataset,
+        names: &[&str; N], predictions: &[[f64; N]]) -> Result<(), String> {
+        let y = sample.labels()?;
+        if y.len() != predictions.len() || predictions.iter().any(|row| row.iter().any(|p| !p.is_finite() || *p < 0.0 || *p > 1.0)) {
+            return Err("Invalid validation probabilities".to_string());
+        }
+        let mut histograms = [[0; 10]; N];
+        let mut shifts = [0.0; N];
+        for (m, model_name) in names.iter().enumerate() {
             let p: Vec<f64> = predictions.iter().map(|v| v[m]).collect();
             let n = y.len() as f64;
             let defaults: u32 = y.iter().sum();
@@ -116,7 +125,7 @@ impl Reports {
             if name == "test" {
                 shifts[m] = calibration_offset(&p, y);
             }
-            if let Some(offsets) = self.calibration_shift {
+            if let Some(offsets) = &self.calibration_shift {
                 let adjusted: Vec<f64> = p.iter().map(|p| shift_pd(*p, offsets[m])).collect();
                 let adjusted_brier: f64 = adjusted.iter().zip(y)
                     .map(|(pd, target)| (*pd - *target as f64) * (*pd - *target as f64)).sum::<f64>() / n;
@@ -204,8 +213,8 @@ impl Reports {
                 }
             }
         }
-        if name == "train" { self.train_histograms = Some(histograms); }
-        if name == "test" { self.calibration_shift = Some(shifts); }
+        if name == "train" { self.train_histograms = Some(histograms.to_vec()); }
+        if name == "test" { self.calibration_shift = Some(shifts.to_vec()); }
         Ok(())
     }
 

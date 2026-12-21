@@ -1,4 +1,4 @@
-use credit_policy::{approve, bounded_pd, default_12m, risk_band};
+use credit_policy::{approve, bounded_pd, default_12m, risk_band, tree_child};
 
 #[test]
 fn pd_limits_and_approval() {
@@ -20,4 +20,14 @@ fn bands_and_target_boundaries() {
     assert!(!default_12m(true, 9));
     assert!(!default_12m(false, 0));
     assert!(!default_12m(true, u32::MAX));
+}
+
+#[test]
+fn tree_edges_advance_and_reject_invalid() {
+    assert_eq!(tree_child(0, 1, 2, 3, true), 1);
+    assert_eq!(tree_child(0, 1, 2, 3, false), 2);
+    assert_eq!(tree_child(1, 1, 0, 3, true), 3);
+    assert_eq!(tree_child(1, 1, 0, 3, false), 3);
+    assert_eq!(tree_child(0, 3, u32::MAX, 3, true), 3);
+    assert_eq!(tree_child(0, 3, u32::MAX, 3, false), 3);
 }

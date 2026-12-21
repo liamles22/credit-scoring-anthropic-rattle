@@ -12,6 +12,7 @@ This is a separate port of [Credit Scoring Development and Validation](https://g
 4. Validate each model on train, test and OOT; generate AUC, Gini, KS, Brier, calibration, score PSI, threshold business metrics, optional state diagnostics and lender sub-grade benchmark.
 5. Fit an intercept-only PD calibration shift on the test cohort and evaluate it on OOT.
 6. Save models and score new feature CSV files with a risk band, PD basis points, score and approval decision.
+7. Import trained binary LightGBM and CatBoost forests, calculate their predictions in Rattle, and validate the imported models on separate cohorts.
 
 ## Credit policy contracts
 
@@ -21,6 +22,7 @@ This is a separate port of [Credit Scoring Development and Validation](https://g
 - Approval requires in-range PD and cutoff and PD at or below the cutoff.
 - Risk band is in 0–2 with explicitly specified boundaries.
 - The 12-month default rule for a bad status checks no more than eight paid instalments (the original study adds one missed instalment and three months past due).
+- A tree traversal step chooses the specified child only when it is a strictly forward in-range index, otherwise returning a sentinel. Every imported tree is checked for reachable nodes, valid forward edges and unique parentage before scoring.
 
 The build requests proof checking for both crates. **The Anthropic proof checker and compiler have not been run on this project yet.** A compatibility smoke test compiles the same executable code with ordinary Rust after mechanically removing the contract annotations. It checks behavior only.
 
@@ -63,6 +65,48 @@ Run scoring using a saved model and a fresh output path. Supply a cutoff in inte
 bazel run //app:credit_scoring -- score "$PWD/output-study/model.model.csv" "$PWD/new_loans.csv" "$PWD/scored.csv" 1500
 ```
 
+## Import actual LightGBM and CatBoost models
+
+The exporter uses the original library model format or its JSON dump and emits a portable CSV tree model. Inference and validation run through the Rattle implementation. This supports ordinary binary LightGBM trees (numeric/categorical splits, missing modes, sigmoid scaling) and binary CatBoost symmetric/asymmetric trees (float, one-hot, CTR, float32 borders, missing handling, scale and bias). For CatBoost the native scorer computes its CityHash64-v1 categorical hashes and CTR projections.
+
+```sh
+# Use JSON without extra Python packages, or native .txt/.cbm with the
+# corresponding Python library installed.
+python3 scripts/export_tree_model.py lightgbm lightgbm.json lightgbm.tree.csv --levels levels.json
+python3 scripts/export_tree_model.py catboost catboost.cbm catboost.tree.csv
+bazel run //app:credit_scoring -- score-tree "$PWD/lightgbm.tree.csv" "$PWD/new_loans.csv" "$PWD/scored-tree.csv" 1500
+bazel run //app:credit_scoring -- validate-tree "$PWD/lightgbm.tree.csv" "$PWD/train.csv" "$PWD/test.csv" "$PWD/oot.csv" "$PWD/imported-validation"
+```
+
+LightGBM `levels.json` maps feature names to the original training-time category strings in integer-code order. Where that mapping is omitted, categorical splits require the original numeric category codes. CatBoost accepts the original text values; adjust `--cat-missing` to the token used during training (defaults to `(Missing)` in the previous R port). Required model feature names must be in the audited origination-time feature inventory. Unsupported formats or split types fail explicitly.
+
+To export the four boosting models from a completed previous R workflow, run the following using its R environment:
+
+```sh
+Rscript scripts/export_r_tree_models.R /path/to/completed-run /path/to/new-export
+```
+
+Then convert each generated JSON using `export_tree_model.py`, using its `.levels.json` file for each LightGBM model. The resulting models can be scored or validated by the Rattle executable without R or Python at inference time. The parity checker compares the score CSVs against the original `rattle/oot_predictions.csv` with a default absolute tolerance of 1e-10.
+
+```sh
+python3 scripts/check_tree_parity.py original/oot_predictions.csv exported/*.predictions.csv
+```
+
+### Prediction parity achieved in the compatibility build
+
+The four original saved boosting models were compared on the same 1,129 synthetic OOT loans, with identical row order:
+
+| Model | Rows | Maximum absolute PD error |
+|---|---:|---:|
+| LightGBM | 1,129 | 5.27e-16 |
+| LightGBM monotone | 1,129 | 5.55e-16 |
+| CatBoost | 1,129 | 5.55e-16 |
+| CatBoost monotone | 1,129 | 5.55e-16 |
+
+Additional deterministic fixtures exercise LightGBM category/missing handling and CatBoost one-hot, CTR, asymmetric trees, unknown categories, NaN handling and non-default scale/bias. Their raw margins and probabilities are compared to the original libraries by `tests/tree_parity.py`. Additionally, native train/test/OOT Gini, KS, Brier and observed/predicted PD matched the original four models within 1e-10. These comparisons were run on the Rust-dialect compatibility build and do not establish AnTT proof validity. GitHub Actions runs the synthetic smoke and original-library parity fixtures for changes to this project.
+
+## Input and output conventions
+
 The output directory must be new. Required scoring features are listed in `feature_selection.csv`. The program supports the 78 original audited features. Other data columns are excluded from model fitting. `issue_d` (ISO YYYY-MM), `id`, `addr_state`, `sub_grade` and `int_rate` are optional audit/diagnostic columns. When dates or IDs are absent, temporal separation or disjointness must be established by upstream preparation.
 
 ## Compatibility run on macOS
@@ -76,7 +120,23 @@ docker run --rm -v "$PWD:/work" -w /work rust:1.85-slim \
   ./build/rust/credit_scoring demo output-demo
 ```
 
-The smoke script exercises synthetic training, metrics, model reload, score output, raw target construction, OOT chronology and duplicate output rejection.
+The smoke script exercises synthetic training, metrics, model reload, score output, raw target construction, OOT chronology, malformed tree edges and duplicate output rejection. To run the real-library parity fixtures, install numpy, pandas, lightgbm and catboost in a Python environment, then run `python3 tests/tree_parity.py --docker` from the project directory.
+
+## Full checked build on Linux
+
+With Git, Rustup, gcc, Bazelisk (as `bazel`), Python 3 and the official prerequisites installed, the helper can bootstrap the pinned toolchain and execute the checked build:
+
+```sh
+./scripts/verify-linux.sh /absolute/path/to/anthropics-rattle --bootstrap
+```
+
+If the compiler is already bootstrapped, omit `--bootstrap`. The script runs the official checked Bazel targets for both crates (without skipping proofs), followed by executable smoke tests. On Linux with the Python ML libraries installed, also run:
+
+```sh
+python3 tests/tree_parity.py --binary bazel-bin/app/credit_scoring
+```
+
+The formal checker has yet to run on a suitable x86-64 Linux host. The contract obligations remain open for verification until that build succeeds.
 
 ## Reports
 
@@ -95,6 +155,6 @@ The smoke script exercises synthetic training, metrics, model reload, score outp
 
 ## Scope and limitations
 
-NativeBoost and NativeBoostMonotoneWoE are small dependency-free gradient-boosted stump implementations; they have monotonic constraints in WoE coordinates. The original LightGBM/CatBoost training engines, exact feature selection, hyperparameter search, significance tests and all preregistered experiments have not been ported. The deterministic development split uses a different random sequence, the target reconstruction is an approximation as in the source study, and the native model training stores prepared rows in memory. Historical Lending Club results have not been reproduced. Business profit uses fixed simplified assumptions from the original research where amount and interest rate are present. The policy contracts do not establish predictive accuracy or regulatory compliance.
+NativeBoost and NativeBoostMonotoneWoE are small dependency-free gradient-boosted stump implementations; they have monotonic constraints in WoE coordinates. The original LightGBM/CatBoost models can now be imported for native inference and validation. Their original training engines, exact feature selection, hyperparameter search, significance tests and all preregistered experiments have not been ported. LightGBM linear leaves, averaged random forests, multiclass models and CatBoost text/embedding features fall outside the imported binary model format. The deterministic development split uses a different random sequence, the target reconstruction is an approximation as in the source study, and the native model training stores prepared rows in memory. Historical Lending Club results have not been reproduced. Business profit uses fixed simplified assumptions from the original research where amount and interest rate are present. The policy contracts do not establish predictive accuracy or regulatory compliance.
 
 Rattle and AnTT are experimental research software with an incomplete toolchain and known proof-system gaps. This is research code, and the model and proof system require independent validation before any operational use.

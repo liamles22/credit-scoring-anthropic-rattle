@@ -32,3 +32,17 @@ pub fn default_12m(bad_status: bool, paid_instalments: u32) -> bool
 {
     bad_status && paid_instalments <= 8
 }
+
+// A validated tree is stored in forward index order. The sentinel 'count'
+// represents an invalid edge and is never dereferenced.
+#[total]
+pub fn tree_child(parent: u32, left: u32, right: u32, count: u32, go_left: bool) -> u32
+    ensures { result ≤ count }
+    ensures { result < count → parent < result }
+    ensures { result ≡ count ⊎ result ≡ cond go_left left right }
+    ensures valid { parent < (cond go_left left right) × (cond go_left left right) < count → result ≡ cond go_left left right }
+    ensures invalid { ((cond go_left left right) ≤ parent ⊎ count ≤ (cond go_left left right)) → result ≡ count }
+{
+    let next = if go_left { left } else { right };
+    if next > parent && next < count { next } else { count }
+}
