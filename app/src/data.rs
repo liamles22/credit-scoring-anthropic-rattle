@@ -25,6 +25,38 @@ pub const FEATURES: &[&str] = &[
     "open_rv_24m", "total_bal_il", "total_cu_tl",
 ];
 
+pub const CATEGORICAL: &[&str] = &["purpose", "initial_list_status", "disbursement_method",
+    "emp_length", "home_ownership", "verification_status"];
+
+pub fn training_schema(train: &Dataset, test: &Dataset, oot: &Dataset) -> Result<String, String> {
+    validate_splits(train, test, oot)?;
+    let mut schema = String::from("feature,kind\n");
+    let mut count = 0;
+    for name in FEATURES {
+        if train.index(name).is_some() {
+            if test.index(name).is_none() || oot.index(name).is_none() {
+                return Err(format!("Missing validation feature: {name}"));
+            }
+            let kind = if CATEGORICAL.contains(name) { "categorical" } else { "number" };
+            schema.push_str(&format!("{name},{kind}\n"));
+            count += 1;
+        }
+    }
+    if count == 0 { return Err("No audited origination-time features".to_string()); }
+    Ok(schema)
+}
+
+pub fn save_demo(directory: &str) -> Result<(), String> {
+    fs::create_dir(directory).map_err(|e| format!("Cannot create demo directory: {e}"))?;
+    let (train, test, oot) = demo();
+    for (name, sample) in [("train", train), ("test", test), ("oot", oot)] {
+        let mut output = csv::line(&sample.header);
+        for row in &sample.rows { output.push_str(&csv::line(row)); }
+        fs::write(format!("{directory}/{name}.csv"), output).map_err(|e| format!("Cannot save cohort: {e}"))?;
+    }
+    Ok(())
+}
+
 pub struct Dataset {
     pub header: Vec<String>,
     pub rows: Vec<Vec<String>>,

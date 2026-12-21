@@ -84,4 +84,4 @@ with tempfile.TemporaryDirectory() as temp:
     assert len(read(historical_mock / "metrics.csv")) == 9
     assert len(read(historical_mock / "fairness.csv")) == 18
     run("fit", prepared / "oot.csv", prepared / "test.csv", prepared / "train.csv", root / "bad_dates", ok=False)
-    print("Native pipeline smoke checks passed (Rust dialect compatibility build).")
+    print("Native pipeline smoke checks passed.")

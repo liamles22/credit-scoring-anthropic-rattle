@@ -20,6 +20,16 @@ fn run(args: &[String]) -> Result<(), String> {
             let (train, test, oot) = data::demo();
             fit_and_report(&train, &test, &oot, directory)
         }
+        Some("demo-data") if args.len() == 3 => data::save_demo(&args[2]),
+        Some("training-schema") if args.len() == 6 => {
+            let train = data::load(&args[2], true)?;
+            let test = data::load(&args[3], true)?;
+            let oot = data::load(&args[4], true)?;
+            let schema = data::training_schema(&train, &test, &oot)?;
+            let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&args[5])
+                .map_err(|e| format!("Cannot create training schema: {e}"))?;
+            file.write_all(schema.as_bytes()).map_err(|e| format!("Cannot write training schema: {e}"))
+        }
         Some("prepare") if args.len() == 4 => prepare::run(&args[2], &args[3]),
         Some("fit") if args.len() == 6 => {
             let train = data::load(&args[2], true)?;
@@ -43,7 +53,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 .map_err(|e| format!("Cannot create new score CSV: {e}"))?;
             file.write_all(out.as_bytes()).map_err(|e| format!("Cannot write score CSV: {e}"))
         }
-        _ => Err("Usage:\n  credit_scoring demo OUTPUT_DIR\n  credit_scoring prepare RAW.csv OUTPUT_DIR\n  credit_scoring fit TRAIN.csv TEST.csv OOT.csv OUTPUT_DIR\n  credit_scoring score MODEL.csv INPUT.csv NEW_OUTPUT.csv CUTOFF_BPS\n  credit_scoring score-tree TREE_MODEL.csv INPUT.csv NEW_OUTPUT.csv CUTOFF_BPS\n  credit_scoring validate-tree TREE_MODEL.csv TRAIN.csv TEST.csv OOT.csv OUTPUT_DIR".to_string()),
+        _ => Err("Usage:\n  credit_scoring demo OUTPUT_DIR\n  credit_scoring demo-data NEW_OUTPUT_DIR\n  credit_scoring training-schema TRAIN.csv TEST.csv OOT.csv NEW_SCHEMA.csv\n  credit_scoring prepare RAW.csv OUTPUT_DIR\n  credit_scoring fit TRAIN.csv TEST.csv OOT.csv OUTPUT_DIR\n  credit_scoring score MODEL.csv INPUT.csv NEW_OUTPUT.csv CUTOFF_BPS\n  credit_scoring score-tree TREE_MODEL.csv INPUT.csv NEW_OUTPUT.csv CUTOFF_BPS\n  credit_scoring validate-tree TREE_MODEL.csv TRAIN.csv TEST.csv OOT.csv OUTPUT_DIR".to_string()),
     }
 }
 

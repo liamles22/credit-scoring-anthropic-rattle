@@ -9,10 +9,14 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install original prediction engines
-        run: python -m pip install numpy==2.0.2 pandas==2.3.3 lightgbm==4.6.0 catboost==1.2.10
+        run: python -m pip install -r requirements-training.txt
       - name: Compile Rust-compatible Rattle dialect and run smoke tests
         run: |
           rustup toolchain install 1.85.0 --profile minimal
           rustup run 1.85.0 sh scripts/rust-smoke.sh
       - name: Compare original LightGBM and CatBoost predictions
         run: python tests/tree_parity.py --binary build/rust/credit_scoring
+      - name: Train the original boosting engines and validate in Rattle dialect
+        run: |
+          build/rust/credit_scoring demo-data build/training-data
+          python scripts/train_boosters.py --binary build/rust/credit_scoring --quick --threads 2 build/training-data/train.csv build/training-data/test.csv build/training-data/oot.csv build/training-run

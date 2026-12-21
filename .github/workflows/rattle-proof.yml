@@ -10,6 +10,8 @@ on:
       - '.github/workflows/rattle-proof.yml'
       - 'scripts/build-rattle.sh'
       - 'tests/**'
+      - 'scripts/train_boosters.py'
+      - 'requirements-training.txt'
   workflow_dispatch:
 permissions:
   contents: read
@@ -66,13 +68,23 @@ jobs:
           path: ~/.cache/rattle-proof-bazel
           key: rattle-proof-${{ env.RATTLE_REVISION }}-${{ github.run_id }}
           restore-keys: rattle-proof-${{ env.RATTLE_REVISION }}-
-      - name: Prove and build the policy and application
-        run: |
-          bazel --host_jvm_args=-Xmx2048m build --jobs=3 --disk_cache="$HOME/.cache/rattle-proof-bazel" //policy:credit_policy //app:credit_scoring
+      - name: Prove the credit policy contracts
+        run: bazel --host_jvm_args=-Xmx2048m build --jobs=3 --disk_cache="$HOME/.cache/rattle-proof-bazel" //policy:credit_policy
+      - name: Prove and build the application
+        run: bazel --host_jvm_args=-Xmx2048m build --jobs=3 --disk_cache="$HOME/.cache/rattle-proof-bazel" //app:credit_scoring
       - name: Run verified program's smoke tests
         run: |
           python3 tests/smoke.py bazel-bin/app/credit_scoring
           python3 tests/tree_format.py bazel-bin/app/credit_scoring
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Train and validate actual boosting engines with the checked executable
+        run: |
+          python -m pip install -r requirements-training.txt
+          python tests/tree_parity.py --binary bazel-bin/app/credit_scoring
+          bazel-bin/app/credit_scoring demo-data build/training-data
+          python scripts/train_boosters.py --binary bazel-bin/app/credit_scoring --quick --threads 2 build/training-data/train.csv build/training-data/test.csv build/training-data/oot.csv build/training-run
       - name: Save reusable checked build results
         if: always() && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4

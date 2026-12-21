@@ -31,8 +31,7 @@ impl Feature {
 
 fn feature(sample: &Dataset, index: usize, labels: &[u32]) -> Feature {
     let name = sample.header[index].clone();
-    let numeric = !["purpose", "initial_list_status", "disbursement_method", "emp_length",
-        "home_ownership", "verification_status"].contains(&name.as_str());
+    let numeric = !data::CATEGORICAL.contains(&name.as_str());
     let mut edges = Vec::new();
     let mut keys = Vec::new();
     if numeric {
