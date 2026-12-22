@@ -1,4 +1,4 @@
-use credit_policy::{approve, bounded_pd, default_12m, risk_band, tree_child};
+use credit_policy::{approve, bounded_pd, default_12m, risk_band, tree_child, walk_tree, probability, ordered_float_bits, monotone_pair, rule_conflict};
 
 #[test]
 fn pd_limits_and_approval() {
@@ -30,4 +30,33 @@ fn tree_edges_advance_and_reject_invalid() {
     assert_eq!(tree_child(1, 1, 0, 3, false), 3);
     assert_eq!(tree_child(0, 3, u32::MAX, 3, true), 3);
     assert_eq!(tree_child(0, 3, u32::MAX, 3, false), 3);
+}
+
+#[test]
+fn total_traversal_and_probability() {
+    assert_eq!(walk_tree(&[1, 1, 2], &[2, 1, 2], &[0, 0, 0], &[true]), 1);
+    assert_eq!(walk_tree(&[1, 1, 2], &[2, 1, 2], &[0, 0, 0], &[false]), 2);
+    assert_eq!(walk_tree(&[0, 1, 2], &[2, 1, 2], &[0, 0, 0], &[true]), 3);
+    assert_eq!(walk_tree(&[1], &[], &[0], &[true]), 1);
+    assert_eq!(walk_tree(&[], &[], &[], &[]), 0);
+    for logit in [-1000.0, -30.0, -1.0, -0.0, 0.0, 1.0, 30.0, 1000.0] {
+        let pd = probability(logit).unwrap();
+        assert!((0.0..=1.0).contains(&pd));
+        assert!((pd - 1.0 / (1.0 + (-logit).exp())).abs() <= 1e-15);
+    }
+    assert!(probability(f64::NAN).is_none());
+    assert_eq!(probability(0.0), Some(0.5));
+}
+
+#[test]
+fn monotone_pair_contract_boundaries() {
+    let a = ordered_float_bits((-1.0_f64).to_bits());
+    let b = ordered_float_bits(1.0_f64.to_bits());
+    assert!(a < b);
+    assert!(monotone_pair(0, 10, 10, 20, a, b, false, true));
+    assert!(!monotone_pair(0, 10, 10, 20, b, a, false, true));
+    assert!(monotone_pair(0, 10, 10, 20, b, a, true, true));
+    assert!(monotone_pair(20, 30, 0, 10, b, a, false, true));
+    assert!(rule_conflict(1, 2));
+    assert!(!rule_conflict(0, 2));
 }

@@ -90,6 +90,8 @@ def train_and_validate(args):
     cat_fields = [name for name, kind in schema if kind == "categorical"]
     features = [name for name, _ in schema]
     directions = direction_map(native / "feature_selection.csv", schema, args.directions)
+    directions_csv = output / "monotone_directions.csv"
+    pd.DataFrame(directions.items(), columns=["feature", "direction"]).to_csv(directions_csv, index=False)
     fit_idx, stop_idx = train_test_split(np.arange(len(y_train)), test_size=0.1,
                                          stratify=y_train, random_state=args.seed)
     fit_y, stop_y = y_train[fit_idx], y_train[stop_idx]
@@ -192,6 +194,8 @@ def train_and_validate(args):
                 raise ValueError(f"{name}: exported inference failed parity: PD {error_pd}, raw margin {error_margin}")
             parity.append(dict(model=name, rows=len(original), max_abs_pd_error=error_pd,
                                max_abs_margin_error=error_margin, tolerance=1e-10))
+            if monotone and any(directions.values()):
+                run_native(binary, "verify-monotone", exported, directions_csv, directory / "monotonicity.csv")
             run_native(binary, "validate-tree", exported, train, test, oot, directory / "validation")
             validation = pd.read_csv(directory / "validation/metrics.csv")
             oot_gini = float(validation.loc[validation["sample"] == "oot", "gini"].iloc[0])

@@ -1,5 +1,5 @@
 use crate::{csv, data::{self, Dataset}};
-use credit_policy::{approve, bounded_pd, risk_band};
+use credit_policy::{approve, bounded_pd, probability, risk_band};
 use std::fs;
 
 pub const NAMES: [&str; 3] = ["Scorecard", "NativeBoost", "NativeBoostMonotoneWoE"];
@@ -73,11 +73,7 @@ fn feature(sample: &Dataset, index: usize, labels: &[u32]) -> Feature {
 }
 
 fn sigmoid(x: f64) -> f64 {
-    let x = x.clamp(-30.0, 30.0);
-    if x >= 0.0 { 1.0 / (1.0 + (-x).exp()) } else {
-        let e = x.exp();
-        e / (1.0 + e)
-    }
+    probability(x.clamp(-30.0, 30.0)).expect("Invalid native model probability")
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {

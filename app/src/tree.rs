@@ -1,7 +1,7 @@
 // Portable binary GBDT inference. Exporter translates engine-specific models
 // into an audited, forward-indexed tree format.
 use crate::{cat_hash, csv, data::{self, Dataset}};
-use credit_policy::{approve, bounded_pd, risk_band, tree_child};
+use credit_policy::{approve, bounded_pd, monotone_pair, ordered_float_bits, probability, risk_band, rule_conflict, tree_child, walk_tree};
 use std::fs;
 use std::io::Write;
 
@@ -110,10 +110,10 @@ impl Ctr {
 }
 
 enum Node { Leaf(f64), Split { rule: usize, left: u32, right: u32 } }
-struct Tree { nodes: Vec<Node> }
+struct Tree { nodes: Vec<Node>, left: Vec<usize>, right: Vec<usize>, split: Vec<usize> }
 
 impl Tree {
-    fn validate(&self) -> Result<(), String> {
+    fn validate(&mut self) -> Result<(), String> {
         if self.nodes.is_empty() || self.nodes.len() >= u32::MAX as usize {
             return Err("Invalid tree size".to_string());
         }
@@ -133,24 +133,42 @@ impl Tree {
             }
         }
         if incoming[1..].iter().any(|&v| v != 1) { return Err("Unreachable tree node".to_string()); }
-        Ok(())
-    }
-
-    fn predict(&self, rules: &[Rule], values: &[Value], ctr_values: &[f64]) -> Result<f64, String> {
-        let count = self.nodes.len() as u32;
-        let mut cursor = 0;
-        // A successful step strictly increases the index and stays below count.
-        for _ in 0..count {
-            match &self.nodes[cursor as usize] {
-                Node::Leaf(value) => return Ok(*value),
+        for (i, node) in self.nodes.iter().enumerate() {
+            match node {
+                Node::Leaf(_) => { self.left.push(i); self.right.push(i); self.split.push(0); }
                 Node::Split { rule, left, right } => {
-                    let go_left = rules[*rule].left(values, ctr_values);
-                    cursor = tree_child(cursor, *left, *right, count, go_left);
-                    if cursor == count { return Err("Invalid tree traversal".to_string()); }
+                    self.left.push(*left as usize); self.right.push(*right as usize); self.split.push(*rule);
                 }
             }
         }
-        Err("Tree traversal did not reach a leaf".to_string())
+        Ok(())
+    }
+
+    fn predict(&self, decisions: &[bool]) -> Result<f64, String> {
+        let leaf = walk_tree(&self.left, &self.right, &self.split, decisions);
+        match self.nodes.get(leaf) {
+            Some(Node::Leaf(value)) => Ok(*value),
+            _ => Err("Invalid tree traversal".to_string()),
+        }
+    }
+
+    fn leaves(&self) -> Vec<LeafPath> {
+        let mut stack = vec![(0, Vec::new())];
+        let mut leaves = Vec::new();
+        while let Some((index, path)) = stack.pop() {
+            match &self.nodes[index] {
+                Node::Leaf(value) => leaves.push(LeafPath { key: number_key(*value), decisions: path }),
+                Node::Split { rule, left, right } => {
+                    let mut l = path.clone();
+                    l.push((*rule, true));
+                    let mut r = path;
+                    r.push((*rule, false));
+                    stack.push((*right as usize, r));
+                    stack.push((*left as usize, l));
+                }
+            }
+        }
+        leaves
     }
 }
 
@@ -261,7 +279,7 @@ impl Forest {
                 }
                 Some("tree") if row.len() == 2 => {
                     if index(&row[1])? != forest.trees.len() { return Err("Invalid tree index".to_string()); }
-                    forest.trees.push(Tree { nodes: Vec::new() });
+                    forest.trees.push(Tree { nodes: Vec::new(), left: Vec::new(), right: Vec::new(), split: Vec::new() });
                 }
                 Some("leaf") | Some("node") => {
                     if row.len() < 4 { return Err("Malformed tree node".to_string()); }
@@ -284,7 +302,7 @@ impl Forest {
         if forest.trees.is_empty() || forest.ctrs.iter().any(|c| c.projection.is_empty()) {
             return Err("Empty forest or CTR projection".to_string());
         }
-        for tree in &forest.trees { tree.validate()?; }
+        for tree in &mut forest.trees { tree.validate()?; }
         Ok(forest)
     }
 
@@ -298,13 +316,13 @@ impl Forest {
             let mut values = Vec::new();
             for (feature, column) in self.features.iter().zip(&columns) { values.push(feature.encode(&row[*column])?); }
             let ctrs: Vec<f64> = self.ctrs.iter().map(|ctr| ctr.value(&values)).collect();
+            let decisions: Vec<bool> = self.rules.iter().map(|rule| rule.left(&values, &ctrs)).collect();
             let mut sum = 0.0;
-            for tree in &self.trees { sum += tree.predict(&self.rules, &values, &ctrs)?; }
+            for tree in &self.trees { sum += tree.predict(&decisions)?; }
             let margin = sum * self.multiplier + self.bias;
             let logit = margin * self.sigmoid;
             if !logit.is_finite() { return Err("Non-finite model margin".to_string()); }
-            let pd = if logit >= 0.0 { 1.0 / (1.0 + (-logit).exp()) }
-                else { let exp = logit.exp(); exp / (1.0 + exp) };
+            let pd = probability(logit).ok_or_else(|| "Invalid PD calculation".to_string())?;
             predictions.push((margin, pd));
         }
         Ok(predictions)
@@ -349,5 +367,157 @@ pub fn validate_file(model: &str, train: &str, test: &str, oot: &str, output: &s
     fs::create_dir(output).map_err(|e| format!("Cannot create new validation directory: {e}"))?;
     reports.save(output)?;
     println!("Completed imported-model validation: {output}");
+    Ok(())
+}
+
+// Positive/negative zero denote the same threshold. All leaves and
+// thresholds were checked finite when importing the forest.
+fn number_key(value: f64) -> u64 {
+    ordered_float_bits(if value == 0.0 { 0 } else { value.to_bits() })
+}
+
+struct LeafPath {
+    key: u64,
+    decisions: Vec<(usize, bool)>,
+}
+
+struct Region {
+    lo: u64,
+    hi: u64,
+    key: u64,
+    other: Vec<(usize, u8)>,
+}
+
+fn region(path: &LeafPath, thresholds: &[Option<u64>]) -> Region {
+    let mut lo = 0;
+    let mut hi = u64::MAX;
+    let mut other = Vec::new();
+    for &(rule, left) in &path.decisions {
+        if let Some(threshold) = thresholds[rule] {
+            if left { hi = hi.min(threshold); } else { lo = lo.max(threshold); }
+        } else {
+            let branch = if left { 1 } else { 2 };
+            if other.iter().any(|&(i, value)| i == rule && rule_conflict(value, branch)) {
+                // Inconsistent path for one rule: the leaf cannot be reached.
+                lo = u64::MAX;
+                hi = 0;
+            }
+            other.push((rule, branch));
+        }
+    }
+    Region { lo, hi, key: path.key, other }
+}
+
+struct MonotoneResult {
+    status: &'static str,
+    trees: usize,
+    pairs: u64,
+    breaches: u64,
+    reason: &'static str,
+}
+
+impl Forest {
+    fn certify_feature(&self, name: &str, direction: i32) -> MonotoneResult {
+        let mut result = MonotoneResult { status: "certified", trees: 0, pairs: 0, breaches: 0, reason: "" };
+        let Some(index) = self.features.iter().position(|f| f.name == name) else {
+            result.reason = "feature absent from model";
+            return result;
+        };
+        if self.multiplier == 0.0 {
+            result.reason = "constant model scale";
+            return result;
+        }
+        if !matches!(&self.features[index].kind, FeatureKind::Number) {
+            result.status = "inconclusive";
+            result.reason = "constraint requires numeric feature";
+            return result;
+        }
+        if self.ctrs.iter().any(|ctr| ctr.projection.iter().any(|element|
+            matches!(element, Projection::Float { feature, .. } if *feature == index))) {
+            result.status = "inconclusive";
+            result.reason = "constrained feature enters a CTR projection";
+            return result;
+        }
+        let mut thresholds = Vec::new();
+        for rule in &self.rules {
+            let threshold = match rule {
+                Rule::LgbNumber { feature, threshold, missing, .. } if *feature == index => {
+                    if matches!(missing, Missing::Zero) {
+                        result.status = "inconclusive";
+                        result.reason = "constrained feature uses zero-as-missing";
+                        return result;
+                    }
+                    Some(number_key(*threshold))
+                }
+                Rule::CatNumber { feature, border, .. } if *feature == index => Some(number_key(*border as f32 as f64)),
+                _ => None,
+            };
+            thresholds.push(threshold);
+        }
+        let increasing = (direction > 0) == (self.multiplier > 0.0);
+        for tree in &self.trees {
+            if !tree.nodes.iter().any(|node| matches!(node, Node::Split { rule, .. } if thresholds[*rule].is_some())) {
+                continue;
+            }
+            result.trees += 1;
+            let regions: Vec<Region> = tree.leaves().iter().map(|path| region(path, &thresholds)).collect();
+            for lower in &regions {
+                for higher in &regions {
+                    // With other raw features fixed, every rule independent
+                    // of this coordinate must have the same outcome. Treat
+                    // distinct rules as independent, a conservative relaxation.
+                    let conflict = lower.other.iter().any(|&(r, a)| higher.other.iter()
+                        .any(|&(s, b)| r == s && rule_conflict(a, b)));
+                    result.pairs += 1;
+                    if !monotone_pair(lower.lo, lower.hi, higher.lo, higher.hi,
+                        lower.key, higher.key, conflict, increasing) {
+                        result.breaches += 1;
+                    }
+                }
+            }
+        }
+        if result.breaches > 0 {
+            result.status = "inconclusive";
+            result.reason = "conservative leaf-pair ordering failed";
+        } else if result.trees == 0 {
+            result.reason = "model constant in this feature";
+        }
+        result
+    }
+}
+
+pub fn certify_file(model: &str, directions: &str, output: &str) -> Result<(), String> {
+    let forest = Forest::load(model)?;
+    let raw = fs::read_to_string(directions).map_err(|e| format!("Cannot read directions CSV: {e}"))?;
+    let rows = csv::parse(&raw)?;
+    if rows.first().map(|row| row.as_slice()) != Some(&["feature".to_string(), "direction".to_string()]) {
+        return Err("Expected directions CSV header feature,direction".to_string());
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let mut report = String::from("model,feature,direction,status,trees_checked,leaf_pairs_checked,failed_pairs,reason\n");
+    let mut checked = 0;
+    let mut failed = false;
+    for row in &rows[1..] {
+        if row.len() != 2 || !data::FEATURES.contains(&row[0].as_str()) || seen.contains(&row[0]) {
+            return Err("Invalid or duplicate monotone feature".to_string());
+        }
+        seen.push(row[0].clone());
+        let direction: i32 = row[1].parse().map_err(|_| "Invalid monotone direction".to_string())?;
+        if direction == 0 { continue; }
+        if ![-1, 1].contains(&direction) || data::CATEGORICAL.contains(&row[0].as_str()) {
+            return Err("Monotone constraints require numeric features and direction -1/0/1".to_string());
+        }
+        checked += 1;
+        let result = forest.certify_feature(&row[0], direction);
+        failed |= result.status != "certified";
+        report.push_str(&csv::line(&[forest.name.clone(), row[0].clone(), direction.to_string(), result.status.to_string(),
+            result.trees.to_string(), result.pairs.to_string(), result.breaches.to_string(), result.reason.to_string()]));
+    }
+    if checked == 0 { return Err("No nonzero monotone constraints".to_string()); }
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(output)
+        .map_err(|e| format!("Cannot create monotonicity report: {e}"))?;
+    file.write_all(report.as_bytes()).map_err(|e| format!("Cannot write monotonicity report: {e}"))?;
+    if failed { return Err("Monotonicity certificate inconclusive; see report".to_string()); }
+    println!("Certified monotonicity for {checked} numeric features");
     Ok(())
 }

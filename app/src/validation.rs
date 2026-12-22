@@ -1,5 +1,5 @@
 use crate::{csv, data::{self, Dataset}, model::{Model, NAMES}};
-use credit_policy::{approve, bounded_pd};
+use credit_policy::{approve, bounded_pd, probability};
 
 pub struct Reports {
     metrics: String,
@@ -58,7 +58,7 @@ fn psi(train: &[usize; 10], other: &[usize; 10]) -> f64 {
 fn shift_pd(p: f64, offset: f64) -> f64 {
     let p = p.clamp(1e-15, 1.0 - 1e-15);
     let logit = (p / (1.0 - p)).ln() + offset;
-    1.0 / (1.0 + (-logit.clamp(-30.0, 30.0)).exp())
+    probability(logit.clamp(-30.0, 30.0)).expect("Invalid recalibrated probability")
 }
 
 fn calibration_offset(p: &[f64], y: &[u32]) -> f64 {

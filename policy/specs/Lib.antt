@@ -3,7 +3,7 @@ from RattleIeee.Compare use le
 from RattleIeee.Float use Float, binary64
 from Rattle.core.specs.Numbers.F64 use from_bits, to_bits
 from Rattle.core.specs.Numbers.Elementary.Models.Exp use exp64
-from native.Bits use bit_xor
+from RattleGenerated.Prelude use bit_xor
 from std.Bool use cond
 
 abbrev pub zero : Float

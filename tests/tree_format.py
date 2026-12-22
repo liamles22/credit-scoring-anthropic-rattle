@@ -61,4 +61,15 @@ with tempfile.TemporaryDirectory() as temp:
     with (validation / "metrics.csv").open(newline="") as file:
         metrics = list(csv.DictReader(file))
     assert len(metrics) == 3 and all(float(row["auc"]) == 1 for row in metrics)
-    print("Portable tree scoring, validation and malformed-edge tests passed.")
+    direction = root / "direction.csv"
+    direction.write_text("feature,direction\ndti,1\n")
+    cert = root / "monotonicity.csv"
+    run("verify-monotone", model, direction, cert)
+    with cert.open(newline="") as file:
+        result = list(csv.DictReader(file))
+    assert result[0]["status"] == "certified"
+    direction.write_text("feature,direction\ndti,-1\n")
+    failed = root / "failed_monotonicity.csv"
+    run("verify-monotone", model, direction, failed, ok=False)
+    assert "inconclusive" in failed.read_text()
+    print("Portable tree scoring, validation, monotonicity and malformed-edge tests passed.")
