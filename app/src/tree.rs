@@ -438,6 +438,13 @@ impl Forest {
             result.reason = "constrained feature enters a CTR projection";
             return result;
         }
+        let uses_lgb = self.rules.iter().any(|rule| matches!(rule, Rule::LgbNumber { feature, .. } if *feature == index));
+        let uses_cat = self.rules.iter().any(|rule| matches!(rule, Rule::CatNumber { feature, .. } if *feature == index));
+        if uses_lgb && uses_cat {
+            result.status = "inconclusive";
+            result.reason = "mixed binary64 and binary32 split coordinates";
+            return result;
+        }
         let mut thresholds = Vec::new();
         for rule in &self.rules {
             let threshold = match rule {

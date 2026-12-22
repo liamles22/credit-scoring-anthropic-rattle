@@ -15,3 +15,4 @@ rustc --edition 2021 --test --extern credit_policy=build/rust/libcredit_policy.r
 build/rust/policy-tests
 python3 tests/smoke.py build/rust/credit_scoring
 python3 tests/tree_format.py build/rust/credit_scoring
+python3 tests/monotone_fixtures.py build/rust/credit_scoring

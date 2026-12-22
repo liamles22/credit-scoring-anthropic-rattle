@@ -28,6 +28,27 @@ The build checks proofs for both crates. The first [checked Anthropic Rattle Lin
 
 A compatibility smoke test can also compile the same executable code with ordinary Rust after mechanically removing the contract annotations. That mode checks behavior only.
 
+## Monotonicity, probability and traversal certificates
+
+The inference path uses the Rattle policy functions directly:
+
+- `probability` specifies the stable sigmoid at the binary64 arithmetic level, including the verified library exponential, and only returns a probability with a positive IEEE-754 bit pattern in the interval from 0 to 1.
+- `pd_basis_points` specifies the rounded, saturating integer conversion used by the approval policy.
+- `walk_tree` has a decreasing loop measure, bounds its result, and checks that every successful traversal reaches a leaf. Its path relation records the exact selected branches from the initial node.
+- `monotone_pair` states the order relation that a successful feasible leaf-pair comparison guarantees. `all_checks` specifies that every supplied pair check succeeds.
+
+To certify imported constraints, use a direction CSV with header `feature,direction` and values -1, 0, or 1. The original-engine trainer emits `monotone_directions.csv` and generates a certificate for each constrained forest.
+
+```sh
+bazel run //app:credit_scoring -- verify-monotone "$PWD/model.tree.csv" "$PWD/monotone_directions.csv" "$PWD/monotonicity.csv"
+```
+
+The checker enumerates leaf paths in every tree. For each numeric constrained coordinate it compares all ordered leaf pairs whose intervals may contain a lower and a higher input. It excludes pairs that require different outcomes of a shared independent rule, and treats different rules as independent, conservatively admitting extra pairs. An accepted per-tree certificate is sufficient for monotonicity of the model's real-valued raw margin with other inputs held fixed; a positive model scale preserves the direction, and a negative one reverses the check. The real sigmoid is increasing, while the implementation's binary64 formula and range are checked separately.
+
+The certificate covers finite numeric values of the constrained feature. A constrained numeric feature used in a CatBoost CTR projection or zero-as-missing LightGBM split is explicitly inconclusive, as are mixed binary32/binary64 splits on that coordinate. A failed conservative comparison also reports inconclusive and exits with an error; it is not presented as a proven counterexample. AnTT checks the specified local comparisons and aggregate acceptance conditions. The path enumeration, construction of the abstract intervals and application of the real-arithmetic argument are implemented in Rattle's checked Rust dialect; their global semantic completeness and floating-point sigmoid monotonicity are not independently proved.
+
+The checked workflow exercises the two synthetic full-configuration model fixtures. Each has 22 nonzero constraints. The LightGBM and CatBoost certificates compare 15,992 and 319,488 ordered leaf pairs, respectively.
+
 ## Build with Anthropic Rattle
 
 Upstream currently targets x86-64 Linux. Its documentation requires AVX2 and 16 GiB RAM to run; a full bootstrap requires 32 GiB RAM and typically takes 4–6 hours. Read the [official setup instructions](https://github.com/anthropics/rattle/tree/main/rattle) for dependencies and trusted-base limitations.

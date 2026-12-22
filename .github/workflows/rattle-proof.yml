@@ -76,6 +76,7 @@ jobs:
         run: |
           python3 tests/smoke.py bazel-bin/app/credit_scoring
           python3 tests/tree_format.py bazel-bin/app/credit_scoring
+          python3 tests/monotone_fixtures.py bazel-bin/app/credit_scoring
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'

@@ -1,4 +1,4 @@
-use credit_policy::{approve, bounded_pd, default_12m, risk_band, tree_child, walk_tree, probability, ordered_float_bits, monotone_pair, rule_conflict};
+use credit_policy::{approve, bounded_pd, default_12m, risk_band, tree_child, walk_tree, probability, ordered_float_bits, monotone_pair, rule_conflict, pd_basis_points, all_checks};
 
 #[test]
 fn pd_limits_and_approval() {
@@ -46,6 +46,10 @@ fn total_traversal_and_probability() {
     }
     assert!(probability(f64::NAN).is_none());
     assert_eq!(probability(0.0), Some(0.5));
+    assert_eq!(pd_basis_points(0.0), 0);
+    assert_eq!(pd_basis_points(0.5), 5000);
+    assert_eq!(pd_basis_points(1.0), 10000);
+    assert_eq!(pd_basis_points(0.15005), (0.15005_f64 * 10000.0).round() as u32);
 }
 
 #[test]
@@ -59,4 +63,7 @@ fn monotone_pair_contract_boundaries() {
     assert!(monotone_pair(20, 30, 0, 10, b, a, false, true));
     assert!(rule_conflict(1, 2));
     assert!(!rule_conflict(0, 2));
+    assert!(all_checks(&[]));
+    assert!(all_checks(&[true, true]));
+    assert!(!all_checks(&[true, false, true]));
 }

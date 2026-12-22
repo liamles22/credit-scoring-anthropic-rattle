@@ -1,8 +1,12 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, cond
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
-from Rattle.credit_policy.crate.needs use probability-returns-clause-range-goal
+from Rattle.credit_policy.crate.needs use probability-returns-clause-range-goal, walk_tree-loop-cursor-init-goal, walk_tree-loop-cursor-preserved-goal
+from Rattle.credit_policy.specs use root, advance
+from native.List use get_elem?
+from std.Option use some
+from std.Path use ◌≡◌
 from RattleIeee.Float use binary64
 from RattleSep.Proofs.Ieee.Bits use to_bits-of_bits
 from std.Logic use inl, inr
@@ -13,3 +17,14 @@ probability-returns-clause-range known =
         inl way ↦ grind_qf (to_bits-of_bits binary64 known.to_bits-bits.result known.to_bits-bits.range)
       | inr way ↦ grind_qf
     ]
+
+pub walk_tree-loop-cursor-init {𝓁} : walk_tree-loop-cursor-init-goal {𝓁}
+walk_tree-loop-cursor-init known = (grind_qf, root)
+
+pub walk_tree-loop-cursor-preserved {𝓁} : walk_tree-loop-cursor-preserved-goal {𝓁}
+walk_tree-loop-cursor-preserved known =
+    let edge : get_elem? (cond known.element-choices.value known.args.left.now known.args.right.now) known.loop-cursor.cursor ≡ some known.if-choices.next =
+        elim known.if-choices.branch [ inl way ↦ grind_qf | inr way ↦ grind_qf ] in
+    (grind_qf, advance known.loop-cursor.cursor known.if-choices.next known.element-split.value
+      known.element-choices.value known.loop-cursor.invariant.1 known.element-split.is known.element-choices.is
+      edge known.if-next-cursor.is)

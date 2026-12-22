@@ -18,5 +18,5 @@ walk_tree = record {
 abbrev pub all_checks {𝓁} : all_checks-given {𝓁, _}
 all_checks = record {
   loop-index = λ now. now.index ≤ length now.args.checks.now × ((i : ℕ) → i < now.index → get_elem? now.args.checks.now i ≡ some true);
-  loop-index-measure = λ now. length now.args.checks.now - now.index;
+  loop-index-measure = λ now. length now.args.checks - now.index;
 }
