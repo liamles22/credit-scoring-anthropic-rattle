@@ -1,3 +1,4 @@
+pub mod RealSigmoid
 from RattleIeee.Arithmetic use add, div, mul, to_whole, ties_away
 from RattleIeee.Compare use le
 from RattleIeee.Float use Float, binary64, canonicalize
