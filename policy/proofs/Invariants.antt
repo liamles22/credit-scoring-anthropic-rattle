@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.credit_policy.crate.given use walk_tree-given
+from Prim.Native.Nat use ◌≤◌, ◌-◌
+from native.List use length
+
+abbrev pub walk_tree {𝓁} : walk_tree-given {𝓁, _}
+walk_tree = record {
+  loop-cursor = λ now. now.cursor ≤ now.count;
+  loop-cursor-measure = λ now. now.count - now.cursor;
+}

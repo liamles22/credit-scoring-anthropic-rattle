@@ -1,0 +1,19 @@
+from RattleIeee.Arithmetic use add, div
+from RattleIeee.Compare use le
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.F64 use from_bits, to_bits
+from Rattle.core.specs.Numbers.Elementary.Models.Exp use exp64
+from native.Bits use bit_xor
+from std.Bool use cond
+
+abbrev pub zero : Float
+zero = from_bits 0
+
+abbrev pub one : Float
+one = from_bits 0x3ff0000000000000
+
+abbrev pub exponent : Float → Float
+exponent z = exp64 (cond (le zero z) (from_bits (bit_xor (to_bits z) 0x8000000000000000)) z)
+
+abbrev pub sigmoid : Float → Float
+sigmoid z = div binary64 (cond (le zero z) one (exponent z)) (add binary64 one (exponent z))

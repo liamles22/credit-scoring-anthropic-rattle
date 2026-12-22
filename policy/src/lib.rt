@@ -46,3 +46,66 @@ pub fn tree_child(parent: u32, left: u32, right: u32, count: u32, go_left: bool)
     let next = if go_left { left } else { right };
     if next > parent && next < count { next } else { count }
 }
+
+ghost { from native.List use get_elem? };
+ghost { from Rattle.core.specs.Numbers.F64 use to_bits, forget_nan_bits };
+
+// Verify an entire forward traversal. Leaves are represented by two
+// self-references; internal edges must advance. count is the error sentinel.
+#[total]
+pub fn walk_tree(left: &[usize], right: &[usize], split: &[usize], choices: &[bool]) -> usize
+    ensures { result ≤ length left.now }
+    ensures leaf { result < length left.now → get_elem? left.now result ≡ Some result × get_elem? right.now result ≡ Some result }
+{
+    let count = left.len();
+    if right.len() != count || split.len() != count { return count; }
+    let mut cursor = 0;
+    while cursor < count {
+        let l = left[cursor];
+        let r = right[cursor];
+        if l == cursor && r == cursor { return cursor; }
+        let rule = split[cursor];
+        if rule >= choices.len() { return count; }
+        let next = if choices[rule] { l } else { r };
+        if next <= cursor || next >= count { return count; }
+        cursor = next;
+    }
+    count
+}
+
+// A monotonicity certificate compares feasible leaf pairs. Bounds are
+// ordered finite-number keys, lower-exclusive/upper-inclusive.
+#[total]
+pub fn monotone_pair(low_lo: u64, low_hi: u64, high_lo: u64, high_hi: u64,
+    low_value: u64, high_value: u64, conflict: bool, increasing: bool) -> bool
+    ensures sound { result ≡ true → conflict ≡ false → (x y : ℕ) → low_lo < x → x ≤ low_hi → high_lo < y → y ≤ high_hi → x ≤ y → cond increasing (leb low_value high_value) (leb high_value low_value) ≡ true }
+{
+    if conflict || low_lo >= low_hi || high_lo >= high_hi || low_lo >= high_hi {
+        true
+    } else if increasing { low_value <= high_value }
+    else { high_value <= low_value }
+}
+
+// 0 is an unconstrained rule, 1 and 2 represent the two branches.
+#[total]
+pub fn rule_conflict(a: u8, b: u8) -> bool
+    ensures { result ≡ (not (eqb a 0) && not (eqb b 0) && not (eqb a b)) }
+{
+    a != 0 && b != 0 && a != b
+}
+
+// Verify the binary64 arithmetic formula and reject any result whose
+// positive IEEE-754 bit pattern is outside the probability interval.
+#[total]
+pub fn probability(logit: f64) -> Option<f64>
+    ensures range { elim result [ None ↦ ⊤ | Some p ↦ to_bits p ≤ 0x3ff0000000000000 ] }
+    ensures formula { elim result [ None ↦ ⊤ | Some p ↦ forget_nan_bits p ≡ specs.sigmoid logit ] }
+{
+    let exp_input = if logit >= 0.0 { f64::from_bits(logit.to_bits() ^ 0x8000000000000000) } else { logit };
+    let value = core::num::MaybeNan::<f64>::new(exp_input.exp());
+    let one = core::num::MaybeNan::<f64>::new(1.0);
+    let denominator = one + value;
+    let pd = if logit >= 0.0 { one / denominator } else { value / denominator };
+    let bits = pd.to_bits();
+    if bits <= 0x3ff0000000000000 { Some(f64::from_bits(bits)) } else { None }
+}
