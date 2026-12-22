@@ -1,5 +1,5 @@
 use crate::{csv, data::{self, Dataset}};
-use credit_policy::{approve, bounded_pd, probability, risk_band};
+use credit_policy::{approve, pd_basis_points, probability, risk_band};
 use std::fs;
 
 pub const NAMES: [&str; 3] = ["Scorecard", "NativeBoost", "NativeBoostMonotoneWoE"];
@@ -236,7 +236,7 @@ impl Model {
         for (i, row) in predictions.iter().enumerate() {
             for (m, name) in NAMES.iter().enumerate() {
                 let p = row[m];
-                let bps = bounded_pd((p * 10000.0).round() as u32);
+                let bps = pd_basis_points(p);
                 let score = 600.0 - 20.0 / 2.0_f64.ln() * (50.0_f64.ln() + (p / (1.0 - p)).ln());
                 out.push_str(&format!("{},{},{},{},{},{},{}\n", i + 1, name, p, bps, score,
                     risk_band(bps), approve(bps, cutoff)));

@@ -1,12 +1,22 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.credit_policy.crate.given use walk_tree-given
-from Prim.Native.Nat use ◌≤◌, ◌-◌
-from native.List use length
+from Rattle.credit_policy.crate.given use walk_tree-given, all_checks-given
+from Prim.Native.Nat use ℕ, ◌≤◌, ◌-◌, ◌<◌
+from native.List use length, get_elem?
+from std.Bool use true
+from std.Option use some
+from std.Path use ◌≡◌
+use Rattle.credit_policy.specs as specs
 
 abbrev pub walk_tree {𝓁} : walk_tree-given {𝓁, _}
 walk_tree = record {
-  loop-cursor = λ now. now.cursor ≤ now.count;
+  loop-cursor = λ now. now.cursor ≤ now.count × specs.Reaches now.args.left.now now.args.right.now now.args.split.now now.args.choices.now now.cursor;
   loop-cursor-measure = λ now. now.count - now.cursor;
+}
+
+abbrev pub all_checks {𝓁} : all_checks-given {𝓁, _}
+all_checks = record {
+  loop-index = λ now. now.index ≤ length now.args.checks.now × ((i : ℕ) → i < now.index → get_elem? now.args.checks.now i ≡ some true);
+  loop-index-measure = λ now. length now.args.checks.now - now.index;
 }

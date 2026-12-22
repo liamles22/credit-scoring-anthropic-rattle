@@ -1,5 +1,5 @@
 use crate::{csv, data::{self, Dataset}, model::{Model, NAMES}};
-use credit_policy::{approve, bounded_pd, probability};
+use credit_policy::{approve, pd_basis_points, probability};
 
 pub struct Reports {
     metrics: String,
@@ -176,7 +176,7 @@ impl Reports {
                 let rate = sample.index("int_rate");
                 let mut complete_economics = amount.is_some() && rate.is_some();
                 for (i, &probability) in p.iter().enumerate() {
-                    if approve(bounded_pd((probability * 10000.0).round() as u32), cutoff) {
+                    if approve(pd_basis_points(probability), cutoff) {
                         accepted += 1;
                         bad += y[i];
                         if let (Some(a), Some(r)) = (amount, rate) {

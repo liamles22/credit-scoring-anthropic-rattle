@@ -1,1 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.credit_policy.crate.needs use probability-returns-clause-range-goal
+from RattleIeee.Float use binary64
+from RattleSep.Proofs.Ieee.Bits use to_bits-of_bits
+from std.Logic use inl, inr
+
+pub probability-returns-clause-range {𝓁} : probability-returns-clause-range-goal {𝓁}
+probability-returns-clause-range known =
+    elim known.if-bits-le4607182418800017408.branch [
+        inl way ↦ grind_qf (to_bits-of_bits binary64 known.to_bits-bits.result known.to_bits-bits.range)
+      | inr way ↦ grind_qf
+    ]

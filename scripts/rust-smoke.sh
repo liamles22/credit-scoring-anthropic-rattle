@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p build/rust/src
-sed '/^#\[total\]/d; /^ghost {/d; /^[[:space:]]*ensures /d; s/core::num::MaybeNan::<f64>::new(/(/g' policy/src/lib.rt > build/rust/policy.rs
+sed '/^#\[total\]/d; /^ghost {/d; /^[[:space:]]*ensures /d; s/core::num::MaybeNan::<f64>::new(/(/g; s/core::num::casts::FloatCast::cast(rounded)/rounded as u32/g' policy/src/lib.rt > build/rust/policy.rs
 sed '/^#!\[dialect(Rust)\]/d' app/src/main.rt > build/rust/src/main.rs
 cp app/src/*.rs build/rust/src/
 rustc --edition 2021 --crate-name credit_policy --crate-type rlib build/rust/policy.rs -o build/rust/libcredit_policy.rlib

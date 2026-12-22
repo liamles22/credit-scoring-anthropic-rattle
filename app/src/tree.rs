@@ -1,7 +1,7 @@
 // Portable binary GBDT inference. Exporter translates engine-specific models
 // into an audited, forward-indexed tree format.
 use crate::{cat_hash, csv, data::{self, Dataset}};
-use credit_policy::{approve, bounded_pd, monotone_pair, ordered_float_bits, probability, risk_band, rule_conflict, tree_child, walk_tree};
+use credit_policy::{all_checks, approve, pd_basis_points, monotone_pair, ordered_float_bits, probability, risk_band, rule_conflict, tree_child, walk_tree};
 use std::fs;
 use std::io::Write;
 
@@ -332,7 +332,7 @@ impl Forest {
         let predictions = self.predictions(input)?;
         let mut output = String::from("row,model,raw_margin,pd,pd_bps,score,risk_band,approved\n");
         for (i, (margin, pd)) in predictions.into_iter().enumerate() {
-            let bps = bounded_pd((pd * 10000.0).round() as u32);
+            let bps = pd_basis_points(pd);
             let logit = margin * self.sigmoid;
             let score = 600.0 - 20.0 / 2.0_f64.ln() * (50.0_f64.ln() + logit);
             output.push_str(&csv::line(&[(i + 1).to_string(), self.name.clone(), margin.to_string(),
@@ -461,6 +461,7 @@ impl Forest {
             }
             result.trees += 1;
             let regions: Vec<Region> = tree.leaves().iter().map(|path| region(path, &thresholds)).collect();
+            let mut checks = Vec::new();
             for lower in &regions {
                 for higher in &regions {
                     // With other raw features fixed, every rule independent
@@ -469,12 +470,13 @@ impl Forest {
                     let conflict = lower.other.iter().any(|&(r, a)| higher.other.iter()
                         .any(|&(s, b)| r == s && rule_conflict(a, b)));
                     result.pairs += 1;
-                    if !monotone_pair(lower.lo, lower.hi, higher.lo, higher.hi,
-                        lower.key, higher.key, conflict, increasing) {
-                        result.breaches += 1;
-                    }
+                    let good = monotone_pair(lower.lo, lower.hi, higher.lo, higher.hi,
+                        lower.key, higher.key, conflict, increasing);
+                    if !good { result.breaches += 1; }
+                    checks.push(good);
                 }
             }
+            if !all_checks(&checks) { result.status = "inconclusive"; }
         }
         if result.breaches > 0 {
             result.status = "inconclusive";

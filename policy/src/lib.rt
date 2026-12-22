@@ -56,6 +56,7 @@ ghost { from Rattle.core.specs.Numbers.F64 use to_bits, forget_nan_bits };
 pub fn walk_tree(left: &[usize], right: &[usize], split: &[usize], choices: &[bool]) -> usize
     ensures { result ≤ length left.now }
     ensures leaf { result < length left.now → get_elem? left.now result ≡ Some result × get_elem? right.now result ≡ Some result }
+    ensures path { result < length left.now → specs.Reaches left.now right.now split.now choices.now result }
 {
     let count = left.len();
     if right.len() != count || split.len() != count { return count; }
@@ -117,4 +118,32 @@ pub fn ordered_float_bits(bits: u64) -> u64
     ensures { result ≡ cond (ltb bits 0x8000000000000000) (bits + 0x8000000000000000) (0xffffffffffffffff - bits) }
 {
     if bits < 0x8000000000000000 { bits + 0x8000000000000000 } else { u64::MAX - bits }
+}
+
+
+// The score reported in basis points uses binary64 ties-away rounding and
+// the language's saturating float-to-integer cast.
+#[total]
+pub fn pd_basis_points(pd: f64) -> u32
+    ensures { result ≤ 10000 }
+    ensures { result ≡ min (specs.basis_points pd) 10000 }
+{
+    let scaled = core::num::MaybeNan::<f64>::new(pd) * core::num::MaybeNan::<f64>::new(10000.0);
+    let rounded = scaled.round();
+    let raw: u32 = core::num::casts::FloatCast::cast(rounded);
+    bounded_pd(raw)
+}
+
+// All supplied leaf-pair checks must pass. The contract quantifies over
+// every element of the certificate, not just its aggregate Boolean.
+#[total]
+pub fn all_checks(checks: &[bool]) -> bool
+    ensures sound { result ≡ true → (i : ℕ) → i < length checks.now → get_elem? checks.now i ≡ Some true }
+{
+    let mut index = 0;
+    while index < checks.len() {
+        if !checks[index] { return false; }
+        index += 1;
+    }
+    true
 }
