@@ -19,12 +19,12 @@ neg_reverses = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin
 
 positive_plus_one : (v : ℝ) → 𝟘 ≤ v → 𝟘 < v + 𝟙
 positive_plus_one v h = <_of_<_of_≤ 𝟘 𝟙 (v + 𝟙) (zero-lt-one ℝ)
-    (subst (λ z. z ≤ v + 𝟙) (zero-add 𝟙) (add_mono 𝟘 v 𝟙 h))
+    (subst (λ z. z ≤ v + 𝟙) (zero-add 𝟙) (add_mono ℝ 𝟘 v 𝟙 h))
 
 abbrev pub denominator : ℝ → ℝ
 denominator x = exp (neg x) + 𝟙
 
-denominator_pos : (x : ℝ) → 𝟘 < denominator x
+pub denominator_pos : (x : ℝ) → 𝟘 < denominator x
 denominator_pos x = positive_plus_one _ (exp_nonneg (neg x))
 
 abbrev pub real_sigmoid : ℝ → ℝ
@@ -33,11 +33,11 @@ real_sigmoid x = inv (denominator x) (inr (denominator_pos x))
 pub sigmoid_mono : (x y : ℝ) → x ≤ y → real_sigmoid x ≤ real_sigmoid y
 sigmoid_mono x y h =
     inv_anti (denominator y) (denominator x) (inr (denominator_pos y)) (inr (denominator_pos x))
-      (denominator_pos y) (add_mono _ _ 𝟙 (exp_mono _ _ (neg_reverses x y h)))
+      (denominator_pos y) (add_mono ℝ _ _ 𝟙 (exp_mono _ _ (neg_reverses x y h)))
 
 pub ensemble_pd_mono : (f g : ℕ → ℝ) (n : ℕ) (scale bias : ℝ)
     → 𝟘 ≤ scale
     → ((k : ℕ) → k <ℕ n → f k ≤ g k)
     → real_sigmoid (scale * sum f n + bias) ≤ real_sigmoid (scale * sum g n + bias)
 ensemble_pd_mono f g n scale bias nonnegative ordered =
-    sigmoid_mono _ _ (add_mono _ _ bias (mul_mono scale _ _ nonnegative (sum_mono f g n ordered)))
+    sigmoid_mono _ _ (add_mono ℝ _ _ bias (mul_mono scale _ _ nonnegative (sum_mono f g n ordered)))
